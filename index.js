@@ -1,9 +1,11 @@
 require('dotenv').config();
+const path = require('path');
 const {
   Client,
   GatewayIntentBits,
   PermissionsBitField,
   EmbedBuilder,
+  AttachmentBuilder,
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
@@ -15,20 +17,23 @@ const {
 
 const PREFIX = '!';
 const ORDER_LOG_CHANNEL_ID = null;
+const BANNER_FILE_NAME = 'BANNER_FILE_NAME.webp';
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMembers
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildMessageReactions
   ]
 });
 
-// Per-guild AutoMod configuration + AFK state
+// Per-guild AutoMod configuration + AFK state + Giveaways
 const guildAutoMod = new Map();
 const userMessageHistory = new Map(); // key: `${guildId}-${userId}`, value: timestamps[]
 const afkUsers = new Map(); // key: `${guildId}-${userId}`, value: { reason, since }
+const giveaways = new Map(); // key: messageId, value: { messageId, channelId, guildId, prize, winnerCount, endsAt, hostId, ended }
 
 const DEFAULT_AUTOMOD = {
   enabled: true,
@@ -59,6 +64,21 @@ function hasModPermission(member) {
   ]);
 }
 
+function parseDurationToMs(input) {
+  if (!input) return null;
+  const match = /^(\d+)(s|m|h|d)$/i.exec(input.trim());
+  if (!match) return null;
+  const value = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  const multipliers = {
+    s: 1000,
+    m: 60 * 1000,
+    h: 60 * 60 * 1000,
+    d: 24 * 60 * 60 * 1000
+  };
+  return value * multipliers[unit];
+}
+
 function formatDuration(ms) {
   const totalSec = Math.max(1, Math.floor(ms / 1000));
   const mins = Math.floor(totalSec / 60);
@@ -68,6 +88,33 @@ function formatDuration(ms) {
   const remMins = mins % 60;
   if (hrs === 0) return `${mins}m ${secs}s`;
   return `${hrs}h ${remMins}m`;
+}
+
+function pickRandomWinners(userIds, count) {
+  const pool = [...new Set(userIds)];
+  const winners = [];
+  while (winners.length < count && pool.length > 0) {
+    const idx = Math.floor(Math.random() * pool.length);
+    winners.push(pool.splice(idx, 1)[0]);
+  }
+  return winners;
+}
+
+async function getGiveawayEntrants(channel, messageId) {
+  const gwMsg = await channel.messages.fetch(messageId).catch(() => null);
+  if (!gwMsg) return { gwMsg: null, entrants: [] };
+
+  const reaction =
+    gwMsg.reactions.cache.get('🎉') ||
+    gwMsg.reactions.cache.find((r) => r.emoji.name === '🎉');
+
+  if (!reaction) return { gwMsg, entrants: [] };
+
+  const users = await reaction.users.fetch().catch(() => null);
+  if (!users) return { gwMsg, entrants: [] };
+
+  const entrants = users.filter((u) => !u.bot).map((u) => u.id);
+  return { gwMsg, entrants };
 }
 
 function buildAutoModStatusEmbed(config) {
@@ -106,13 +153,67 @@ function buildAutoModStatusEmbed(config) {
 }
 
 const commands = {
-  async orderpanel(message) {
+  async help(message) {
     const embed = new EmbedBuilder()
-      .setColor(0x5865f2)
-      .setTitle('🛍️ NEXORA STORE')
+      .setColor(0x9b59b6)
+      .setTitle('📜✨ NEXORA STORE — Command Menu')
+      .setDescription('✨ **Everything Digital. One Destination.** Here are all available commands:')
+      .addFields(
+        {
+          name: '🛒 Order System',
+          value: [
+            '`!orderpanel` — 🛍️ Post the Order panel with banner & button',
+            '`!help` — 📜 Show this command list'
+          ].join('\n'),
+          inline: false
+        },
+        {
+          name: '🎉 Giveaway Commands',
+          value: [
+            '`!gstart <time> <winners> <prize>` — 🎁 Start a giveaway (e.g. `!gstart 10m 1 100 Robux`)',
+            '`!gpick <messageId>` — 🎯 Pick winner(s) now',
+            '`!gend <messageId>` — 🛑 End giveaway & announce winner(s)',
+            '`!greroll <messageId>` — 🔄 Reroll winner(s)'
+          ].join('\n'),
+          inline: false
+        },
+        {
+          name: '💤 AFK Commands',
+          value: [
+            '`!afk [reason]` — 💤 Mark yourself AFK (auto-replies when pinged/replied)',
+            '`!unafk` — ✅ Remove AFK status manually'
+          ].join('\n'),
+          inline: false
+        },
+        {
+          name: '🛡️ AutoMod Commands',
+          value: [
+            '`!automod` — 📊 View AutoMod settings & status',
+            '`!automodtoggle` — ⚡ Toggle AutoMod ON/OFF',
+            '`!automodlinks on|off` — 🔗 Toggle invite/link blocking',
+            '`!automodcaps on|off` — 🔠 Toggle excess ALL CAPS filter',
+            '`!automodspam on|off [limit]` — 🚨 Toggle anti-spam & set message limit',
+            '`!badword add|remove|list [word]` — 🚫 Manage blocked words'
+          ].join('\n'),
+          inline: false
+        }
+      )
+      .setTimestamp();
+
+    await message.channel.send({ embeds: [embed] });
+  },
+
+  async orderpanel(message) {
+    const bannerPath = path.join(__dirname, BANNER_FILE_NAME);
+    const bannerAttachment = new AttachmentBuilder(bannerPath, { name: BANNER_FILE_NAME });
+
+    const embed = new EmbedBuilder()
+      .setColor(0x8e44ad)
+      .setTitle('🛍️ NEXORA STORE — ORDER HERE')
       .setDescription(
         '✨ **Everything Digital. One Destination.**\n🛒 Click the **Order** button below to start your order!'
-      );
+      )
+      .setImage(`attachment://${BANNER_FILE_NAME}`);
 
     const row = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
@@ -122,7 +223,174 @@ const commands = {
         .setStyle(ButtonStyle.Primary)
     );
 
-    await message.channel.send({ embeds: [embed], components: [row] });
+    await message.channel.send({
+      embeds: [embed],
+      files: [bannerAttachment],
+      components: [row]
+    });
+  },
+
+  async gstart(message, args) {
+    if (!hasModPermission(message.member)) {
+      return message.reply('⛔ You do not have permission to start giveaways.');
+    }
+
+    const durationMs = parseDurationToMs(args[0]);
+    const winnerCount = Number(args[1]);
+    const prize = args.slice(2).join(' ').trim();
+
+    if (!durationMs || Number.isNaN(winnerCount) || winnerCount < 1 || !prize) {
+      return message.reply(
+        '⚠️🔄 Usage: `!gstart <time: 10s/5m/1h/1d> <winners> <prize>` ✉️✨\nExample: `!gstart 10m 1 100 Robux` 🎁'
+      );
+    }
+
+    const endsAt = Date.now() + durationMs;
+    const endsUnix = Math.floor(endsAt / 1000);
+
+    const embed = new EmbedBuilder()
+      .setColor(0xf1c40f)
+      .setTitle(`🎉🎁 GIVEAWAY: ${prize}`)
+      .setDescription(
+        [
+          '🎊 React with **🎉** to enter!',
+          `⏳ Ends: <t:${endsUnix}:R> (<t:${endsUnix}:f>)`,
+          `👑 Winners: **${winnerCount}**`,
+          `🎙️ Hosted by: <@${message.author.id}>`
+        ].join('\n')
+      )
+      .setTimestamp(endsAt);
+
+    const gwMsg = await message.channel.send({ embeds: [embed] });
+    await gwMsg.react('🎉').catch(() => {});
+
+    giveaways.set(gwMsg.id, {
+      messageId: gwMsg.id,
+      channelId: message.channel.id,
+      guildId: message.guild.id,
+      prize,
+      winnerCount: Math.floor(winnerCount),
+      endsAt,
+      hostId: message.author.id,
+      ended: false
+    });
+  },
+
+  async gpick(message, args) {
+    if (!hasModPermission(message.member)) {
+      return message.reply('⛔ You do not have permission to pick giveaway winners.');
+    }
+
+    const msgId = args[0]?.trim();
+    if (!msgId) {
+      return message.reply('⚠️🔄 Usage: `!gpick <giveawayMessageId>` ✉️✨');
+    }
+
+    const gwData = giveaways.get(msgId);
+    const channel = gwData
+      ? await message.client.channels.fetch(gwData.channelId).catch(() => null)
+      : message.channel;
+
+    if (!channel || !channel.isTextBased()) {
+      return message.reply('❌🔍 Giveaway channel not found.');
+    }
+
+    const { gwMsg, entrants } = await getGiveawayEntrants(channel, msgId);
+    if (!gwMsg) {
+      return message.reply('❌🔍 Giveaway message not found.');
+    }
+
+    if (!entrants.length) {
+      return message.reply('😢 No valid entries found on that giveaway message.');
+    }
+
+    const count = gwData?.winnerCount || 1;
+    const winners = pickRandomWinners(entrants, count);
+    const prizeText = gwData?.prize ? ` for **${gwData.prize}**` : '';
+
+    await message.channel.send(
+      `🎯🎉 Picked winner(s)${prizeText}: ${winners.map((id) => `<@${id}>`).join(', ')}! 🏆✨`
+    );
+  },
+
+  async gend(message, args) {
+    if (!hasModPermission(message.member)) {
+      return message.reply('⛔ You do not have permission to end giveaways.');
+    }
+
+    const msgId = args[0]?.trim();
+    if (!msgId) {
+      return message.reply('⚠️🔄 Usage: `!gend <giveawayMessageId>` ✉️✨');
+    }
+
+    const gwData = giveaways.get(msgId);
+    const channel = gwData
+      ? await message.client.channels.fetch(gwData.channelId).catch(() => null)
+      : message.channel;
+
+    if (!channel || !channel.isTextBased()) {
+      return message.reply('❌🔍 Giveaway channel not found.');
+    }
+
+    const { gwMsg, entrants } = await getGiveawayEntrants(channel, msgId);
+    if (!gwMsg) {
+      return message.reply('❌🔍 Giveaway message not found.');
+    }
+
+    const count = gwData?.winnerCount || 1;
+    const winners = pickRandomWinners(entrants, count);
+    const prizeText = gwData?.prize ? `**${gwData.prize}**` : 'this giveaway';
+
+    if (gwData) {
+      gwData.ended = true;
+    }
+
+    if (!winners.length) {
+      return message.channel.send(
+        `🛑🎉 Giveaway for ${prizeText} ended, but no valid entries were found! 😢`
+      );
+    }
+
+    await message.channel.send(
+      `🎊🏆 Congratulations ${winners.map((id) => `<@${id}>`).join(', ')}! You won ${prizeText}! 🎉🎁`
+    );
+  },
+
+  async greroll(message, args) {
+    if (!hasModPermission(message.member)) {
+      return message.reply('⛔ You do not have permission to reroll giveaways.');
+    }
+
+    const msgId = args[0]?.trim();
+    if (!msgId) {
+      return message.reply('⚠️🔄 Usage: `!greroll <giveawayMessageId>` ✉️✨');
+    }
+
+    const gwData = giveaways.get(msgId);
+    const channel = gwData
+      ? await message.client.channels.fetch(gwData.channelId).catch(() => null)
+      : message.channel;
+
+    if (!channel || !channel.isTextBased()) {
+      return message.reply('❌🔍 Giveaway channel not found.');
+    }
+
+    const { gwMsg, entrants } = await getGiveawayEntrants(channel, msgId);
+    if (!gwMsg) {
+      return message.reply('❌🔍 Giveaway message not found.');
+    }
+
+    if (!entrants.length) {
+      return message.reply('😢 No valid entries found to reroll.');
+    }
+
+    const count = gwData?.winnerCount || 1;
+    const winners = pickRandomWinners(entrants, count);
+    const prizeText = gwData?.prize ? ` for **${gwData.prize}**` : '';
+
+    await message.channel.send(
+      `🔄🎉 Rerolled winner(s)${prizeText}: ${winners.map((id) => `<@${id}>`).join(', ')}! 🏆✨`
+    );
   },
 
   async afk(message, args) {
