@@ -17,7 +17,7 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent, // ! commands aur auto-mod ke liye lazmi (Discord Developer Portal mein ON rakhein)
+    GatewayIntentBits.MessageContent, // Required for ! commands and auto-mod (enable in Discord Developer Portal)
   ],
 });
 
@@ -134,7 +134,7 @@ client.on(Events.MessageCreate, async (message) => {
       if (cmd === "orderpanel") {
         if (!isStaff) {
           await message
-            .reply({ content: "❌🛡️ Sirf staff hi `!orderpanel` use kar sakta hai." })
+            .reply({ content: "❌🛡️ Only authorized staff can use `!orderpanel`." })
             .catch(() => {});
           return;
         }
@@ -146,7 +146,7 @@ client.on(Events.MessageCreate, async (message) => {
       if (cmd === "automod") {
         if (!isStaff) {
           await message
-            .reply({ content: "❌🛡️ Sirf staff hi `!automod` use kar sakta hai." })
+            .reply({ content: "❌🛡️ Only authorized staff can use `!automod`." })
             .catch(() => {});
           return;
         }
@@ -159,7 +159,7 @@ client.on(Events.MessageCreate, async (message) => {
           const listText =
             CONFIG.bannedWords.length > 0
               ? CONFIG.bannedWords.map((w) => `🚫 \`${w}\``).join(", ")
-              : "✨ Koi banned word set nahi hai.";
+              : "✨ No banned words configured.";
           await message.reply({
             content: `🛡️ **Auto-Mod Banned Words:** ${listText}\n🔗 **Block Links:** ${
               CONFIG.blockLinks ? "🟢 ON" : "🔴 OFF"
@@ -195,7 +195,8 @@ client.on(Events.MessageCreate, async (message) => {
         }
 
         await message.reply({
-          content: "❌📝 Usage: `!automod add <word>` | `!automod remove <word>` | `!automod list`",
+          content:
+            "❌📝 Usage: `!automod add <word>` | `!automod remove <word>` | `!automod list`",
         });
         return;
       }
@@ -204,7 +205,7 @@ client.on(Events.MessageCreate, async (message) => {
       if (cmd === "giveaway") {
         if (!isStaff) {
           await message
-            .reply({ content: "❌🛡️ Sirf staff hi `!giveaway` start kar sakta hai." })
+            .reply({ content: "❌🛡️ Only authorized staff can start a `!giveaway`." })
             .catch(() => {});
           return;
         }
@@ -212,7 +213,8 @@ client.on(Events.MessageCreate, async (message) => {
         const { seconds, winnerCount, prize } = parseGiveawayArgs(restText);
         if (!prize) {
           await message.reply({
-            content: "❌🎁 Usage: `!giveaway <seconds> <winners> | <prize>` (e.g. `!giveaway 60 1 | 100 Robux`)",
+            content:
+              "❌🎁 Usage: `!giveaway <seconds> <winners> | <prize>` (e.g. `!giveaway 60 1 | 100 Robux`)",
           });
           return;
         }
@@ -230,7 +232,7 @@ client.on(Events.MessageCreate, async (message) => {
 
         const gwEmbed = new EmbedBuilder()
           .setTitle(`🎉🎁 GIVEAWAY — ${prize} 🎁🎉`)
-          .setDescription("✨🎊 Click **Enter Giveaway** below to join your luck!")
+          .setDescription("✨🎊 Click **Enter Giveaway** below to join and try your luck!")
           .setColor(0xec4899)
           .addFields(
             { name: "🏆 Winners", value: `${winnerCount}`, inline: true },
@@ -268,7 +270,7 @@ client.on(Events.MessageCreate, async (message) => {
                 value:
                   winners.length > 0
                     ? winners.map((id) => `🎉 <@${id}>`).join(", ")
-                    : "😔 Koi valid entry nahi aayi.",
+                    : "😔 No valid entries received.",
                 inline: false,
               }
             );
@@ -287,9 +289,9 @@ client.on(Events.MessageCreate, async (message) => {
           if (winners.length > 0) {
             await message.channel
               .send({
-                content: `🎊🏆 Congratulations ${winners.map((id) => `<@${id}>`).join(", ")}! 🎉✨ Aapne **${
+                content: `🎊🏆 Congratulations ${winners.map((id) => `<@${id}>`).join(", ")}! 🎉✨ You won **${
                   gw.prize
-                }** giveaway jeet liya hai!`,
+                }**!`,
               })
               .catch(() => {});
           }
@@ -314,8 +316,8 @@ client.on(Events.MessageCreate, async (message) => {
         .send({
           content: `🛡️⚠️ <@${message.author.id}>, ${
             matchedWord
-              ? "🚫 banned word use karna allow nahi hai!"
-              : "🔗 is channel mein links allow nahi hain!"
+              ? "🚫 using banned words is not allowed here!"
+              : "🔗 links are not allowed in this channel!"
           }`,
         })
         .catch(() => null);
@@ -337,13 +339,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
       const gw = giveaways.get(giveawayId);
 
       if (!gw || Date.now() >= gw.endsAt) {
-        await interaction.reply({ content: "🛑❌ Ye giveaway khatam ho chuka hai.", ephemeral: true });
+        await interaction.reply({ content: "🛑❌ This giveaway has already ended.", ephemeral: true });
         return;
       }
 
       if (gw.entries.includes(interaction.user.id)) {
         await interaction.reply({
-          content: "🎟️✨ Aap pehle se is giveaway mein enter hain!",
+          content: "🎟️✨ You have already entered this giveaway!",
           ephemeral: true,
         });
         return;
@@ -362,13 +364,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
 
       await interaction.reply({
-        content: "🎉✅ Aap giveaway mein enter ho gaye hain! Good luck! 🍀",
+        content: "🎉✅ You have entered the giveaway! Good luck! 🍀",
         ephemeral: true,
       });
       return;
     }
 
-    // 2. Order button click -> Modal kholein
+    // 2. Order button click -> Open Modal
     if (interaction.isButton() && interaction.customId === "nexora_open_order_modal") {
       const modal = new ModalBuilder()
         .setCustomId("nexora_order_modal")
@@ -405,7 +407,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    // 3. Modal submit -> Staff Approve / Reject embed bhejein
+    // 3. Modal submit -> Send Staff Approve / Reject embed
     if (interaction.isModalSubmit() && interaction.customId === "nexora_order_modal") {
       const orderId = `NX-${Date.now().toString().slice(-6)}`;
       const item = interaction.fields.getTextInputValue("order_item").trim();
@@ -454,7 +456,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
       if (!staffChannel || !staffChannel.isTextBased()) {
         await interaction.reply({
-          content: "❌📢 Staff/order channel nahi mila. `STAFF_CHANNEL_ID` check karein.",
+          content: "❌📢 Staff/order channel not found. Please check `STAFF_CHANNEL_ID`.",
           ephemeral: true,
         });
         return;
@@ -463,13 +465,13 @@ client.on(Events.InteractionCreate, async (interaction) => {
       await staffChannel.send({ embeds: [staffEmbed], components: [actionRow] });
 
       await interaction.reply({
-        content: `✅🎉 Aapka order **#${orderId}** submit ho gaya hai! Staff jald review karega. ⚡`,
+        content: `✅🎉 Your order **#${orderId}** has been submitted! Staff will review it shortly. ⚡`,
         ephemeral: true,
       });
       return;
     }
 
-    // 4. Approve ya Reject button click
+    // 4. Approve or Reject button click
     if (
       interaction.isButton() &&
       (interaction.customId.startsWith("nexora_approve_") ||
@@ -482,7 +484,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
       if (!hasStaffRole && !hasManageGuild) {
         await interaction.reply({
-          content: "❌🛡️ Sirf authorized staff hi orders approve ya reject kar sakta hai.",
+          content: "❌🛡️ Only authorized staff can approve or reject orders.",
           ephemeral: true,
         });
         return;
@@ -552,7 +554,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         if (!CONFIG.deliveredChannelId) {
           await interaction.followUp({
             content:
-              "⚠️📢 Order approve ho gaya, lekin `DELIVERED_CHANNEL_ID` set nahi hai isliye delivered channel mein message nahi gaya.",
+              "⚠️📢 Order approved, but `DELIVERED_CHANNEL_ID` is not set so no message was sent to the delivered channel.",
             ephemeral: true,
           });
           return;
@@ -565,7 +567,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         if (!deliveredChannel || !deliveredChannel.isTextBased()) {
           await interaction.followUp({
             content:
-              "⚠️📢 Order approve ho gaya, lekin `DELIVERED_CHANNEL_ID` wale channel tak bot ki access nahi hai ya ID galat hai.",
+              "⚠️📢 Order approved, but the bot cannot access `DELIVERED_CHANNEL_ID` or the channel ID is invalid.",
             ephemeral: true,
           });
           return;
@@ -593,7 +595,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
     console.error("❌ Interaction error:", error);
     if (!interaction.replied && !interaction.deferred) {
       await interaction
-        .reply({ content: "❌⚠️ Kuch error aa gaya. Bot logs check karein.", ephemeral: true })
+        .reply({ content: "❌⚠️ Something went wrong. Please check bot logs.", ephemeral: true })
         .catch(() => {});
     }
   }
