@@ -17,9 +17,11 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent, // Auto-mod ke liye zaroori (Discord Developer Portal mein bhi ON rakhein)
+    GatewayIntentBits.MessageContent, // ! commands aur auto-mod ke liye lazmi (Discord Developer Portal mein ON rakhein)
   ],
 });
+
+const PREFIX = "!";
 
 const CONFIG = {
   token: process.env.DISCORD_TOKEN,
@@ -49,73 +51,68 @@ function pickRandomWinners(entries, count) {
   return pool.slice(0, Math.min(count, pool.length));
 }
 
-client.once(Events.ClientReady, async (readyClient) => {
-  console.log(`⚡ Nexora Store bot online: ${readyClient.user.tag}`);
+function buildOrderPanelPayload() {
+  const embed = new EmbedBuilder()
+    .setTitle("🛍️✨ NEXORA STORE — ORDER HERE ✨🛍️")
+    .setDescription(
+      "⚡ **Everything Digital. One Destination.**\n🛒💎 Click the **Order** button below to place your order!"
+    )
+    .setColor(0x7c3aed)
+    .setFooter({ text: "💜 NEXORA STORE • Instant & Trusted ⚡" });
 
-  try {
-    await readyClient.application.commands.set([
-      {
-        name: "order-panel",
-        description: "🛒 Send the Nexora Store Order Here panel in this channel",
-        default_member_permissions: PermissionFlagsBits.ManageGuild.toString(),
-      },
-      {
-        name: "giveaway",
-        description: "🎉 Start a giveaway in this channel",
-        default_member_permissions: PermissionFlagsBits.ManageGuild.toString(),
-        options: [
-          {
-            name: "prize",
-            description: "🎁 Giveaway prize (e.g. 100 Robux, Netflix 1M)",
-            type: 3, // STRING
-            required: true,
-          },
-          {
-            name: "winners",
-            description: "🏆 Number of winners",
-            type: 4, // INTEGER
-            required: false,
-          },
-          {
-            name: "seconds",
-            description: "⏱️ Duration in seconds (default 60)",
-            type: 4, // INTEGER
-            required: false,
-          },
-        ],
-      },
-      {
-        name: "automod",
-        description: "🛡️ Manage auto-mod banned words",
-        default_member_permissions: PermissionFlagsBits.ManageGuild.toString(),
-        options: [
-          {
-            name: "action",
-            description: "🔧 add, remove, or list",
-            type: 3, // STRING
-            required: true,
-            choices: [
-              { name: "add", value: "add" },
-              { name: "remove", value: "remove" },
-              { name: "list", value: "list" },
-            ],
-          },
-          {
-            name: "word",
-            description: "🚫 Word to add or remove",
-            type: 3, // STRING
-            required: false,
-          },
-        ],
-      },
-    ]);
-    console.log("✅ Slash commands (/order-panel, /giveaway, /automod) registered.");
-  } catch (err) {
-    console.error("❌ Failed to register slash commands:", err);
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId("nexora_open_order_modal")
+      .setLabel("Order")
+      .setEmoji("🛒")
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  return { embeds: [embed], components: [row] };
+}
+
+function parseGiveawayArgs(rawArgs) {
+  // Format: !giveaway [seconds] [winners] | <prize>
+  // Example: !giveaway 60 1 | Netflix 1M
+  const pipeIndex = rawArgs.indexOf("|");
+  let metaPart = "";
+  let prize = "";
+
+  if (pipeIndex !== -1) {
+    metaPart = rawArgs.slice(0, pipeIndex).trim();
+    prize = rawArgs.slice(pipeIndex + 1).trim();
+  } else {
+    const tokens = rawArgs.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length > 0 && /^\d+$/.test(tokens[0])) {
+      const secToken = tokens.shift();
+      if (tokens.length > 0 && /^\d+$/.test(tokens[0])) {
+        const winToken = tokens.shift();
+        metaPart = `${secToken} ${winToken}`;
+      } else {
+        metaPart = `${secToken}`;
+      }
+    }
+    prize = tokens.join(" ").trim();
   }
+
+  const metaTokens = metaPart ? metaPart.split(/\s+/).filter(Boolean) : [];
+  const seconds =
+    metaTokens[0] && /^\d+$/.test(metaTokens[0])
+      ? Math.min(86400, Math.max(10, parseInt(metaTokens[0], 10)))
+      : 60;
+  const winnerCount =
+    metaTokens[1] && /^\d+$/.test(metaTokens[1])
+      ? Math.max(1, parseInt(metaTokens[1], 10))
+      : 1;
+
+  return { seconds, winnerCount, prize };
+}
+
+client.once(Events.ClientReady, (readyClient) => {
+  console.log(`⚡ Nexora Store bot online: ${readyClient.user.tag} (Prefix: "${PREFIX}")`);
 });
 
-// 🛡️ Auto-Mod message check
+// 💬 ! Commands + 🛡️ Auto-Mod
 client.on(Events.MessageCreate, async (message) => {
   try {
     if (!message.guild || message.author.bot) return;
@@ -125,110 +122,101 @@ client.on(Events.MessageCreate, async (message) => {
       message.member?.permissions?.has(PermissionFlagsBits.Administrator) ||
       (CONFIG.staffRoleId && message.member?.roles?.cache?.has(CONFIG.staffRoleId));
 
-    if (isStaff) return;
+    const trimmed = message.content.trim();
 
-    const contentLower = message.content.toLowerCase();
-    const matchedWord = CONFIG.bannedWords.find((word) => contentLower.includes(word));
-    const hasLink =
-      CONFIG.blockLinks && /(https?:\/\/|discord\.gg\/|discordapp\.com\/invite\/)/i.test(message.content);
+    if (trimmed.startsWith(PREFIX)) {
+      const withoutPrefix = trimmed.slice(PREFIX.length).trim();
+      const [cmdRaw, ...rest] = withoutPrefix.split(/\s+/);
+      const cmd = (cmdRaw || "").toLowerCase();
+      const restText = rest.join(" ").trim();
 
-    if (matchedWord || hasLink) {
-      await message.delete().catch(() => {});
-      const warnMsg = await message.channel
-        .send({
-          content: `🛡️⚠️ <@${message.author.id}>, ${
-            matchedWord
-              ? "🚫 banned word use karna allow nahi hai!"
-              : "🔗 is channel mein links allow nahi hain!"
-          }`,
-        })
-        .catch(() => null);
-
-      if (warnMsg) {
-        setTimeout(() => warnMsg.delete().catch(() => {}), 5000);
-      }
-    }
-  } catch (err) {
-    console.error("❌ Auto-mod error:", err);
-  }
-});
-
-client.on(Events.InteractionCreate, async (interaction) => {
-  try {
-    // 1. Slash commands
-    if (interaction.isChatInputCommand()) {
-      if (interaction.commandName === "order-panel") {
-        const embed = new EmbedBuilder()
-          .setTitle("🛍️✨ NEXORA STORE — ORDER HERE ✨🛍️")
-          .setDescription(
-            "⚡ **Everything Digital. One Destination.**\n🛒💎 Click the **Order** button below to place your order!"
-          )
-          .setColor(0x7c3aed)
-          .setFooter({ text: "💜 NEXORA STORE • Instant & Trusted ⚡" });
-
-        const row = new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId("nexora_open_order_modal")
-            .setLabel("Order")
-            .setEmoji("🛒")
-            .setStyle(ButtonStyle.Primary)
-        );
-
-        await interaction.reply({ embeds: [embed], components: [row] });
+      // 1. !orderpanel
+      if (cmd === "orderpanel") {
+        if (!isStaff) {
+          await message
+            .reply({ content: "❌🛡️ Sirf staff hi `!orderpanel` use kar sakta hai." })
+            .catch(() => {});
+          return;
+        }
+        await message.channel.send(buildOrderPanelPayload());
         return;
       }
 
-      if (interaction.commandName === "automod") {
-        const action = interaction.options.getString("action", true);
-        const rawWord = (interaction.options.getString("word") || "").trim().toLowerCase();
+      // 2. !automod add/remove/list
+      if (cmd === "automod") {
+        if (!isStaff) {
+          await message
+            .reply({ content: "❌🛡️ Sirf staff hi `!automod` use kar sakta hai." })
+            .catch(() => {});
+          return;
+        }
 
-        if (action === "list") {
+        const [subActionRaw, ...wordParts] = rest;
+        const subAction = (subActionRaw || "").toLowerCase();
+        const rawWord = wordParts.join(" ").trim().toLowerCase();
+
+        if (subAction === "list") {
           const listText =
             CONFIG.bannedWords.length > 0
               ? CONFIG.bannedWords.map((w) => `🚫 \`${w}\``).join(", ")
               : "✨ Koi banned word set nahi hai.";
-          await interaction.reply({
+          await message.reply({
             content: `🛡️ **Auto-Mod Banned Words:** ${listText}\n🔗 **Block Links:** ${
               CONFIG.blockLinks ? "🟢 ON" : "🔴 OFF"
             }`,
-            ephemeral: true,
           });
           return;
         }
 
-        if (!rawWord) {
-          await interaction.reply({
-            content: "❌📝 Please `word` option bhi specify karein.",
-            ephemeral: true,
-          });
-          return;
-        }
-
-        if (action === "add") {
+        if (subAction === "add") {
+          if (!rawWord) {
+            await message.reply({ content: "❌📝 Usage: `!automod add <word>`" });
+            return;
+          }
           if (!CONFIG.bannedWords.includes(rawWord)) {
             CONFIG.bannedWords.push(rawWord);
           }
-          await interaction.reply({
+          await message.reply({
             content: `✅🛡️ Added \`${rawWord}\` to auto-mod banned words.`,
-            ephemeral: true,
           });
           return;
         }
 
-        if (action === "remove") {
+        if (subAction === "remove") {
+          if (!rawWord) {
+            await message.reply({ content: "❌📝 Usage: `!automod remove <word>`" });
+            return;
+          }
           CONFIG.bannedWords = CONFIG.bannedWords.filter((w) => w !== rawWord);
-          await interaction.reply({
+          await message.reply({
             content: `🗑️✨ Removed \`${rawWord}\` from auto-mod banned words.`,
-            ephemeral: true,
           });
           return;
         }
+
+        await message.reply({
+          content: "❌📝 Usage: `!automod add <word>` | `!automod remove <word>` | `!automod list`",
+        });
+        return;
       }
 
-      if (interaction.commandName === "giveaway") {
-        const prize = interaction.options.getString("prize", true).trim();
-        const winnerCount = Math.max(1, interaction.options.getInteger("winners") || 1);
-        const seconds = Math.min(86400, Math.max(10, interaction.options.getInteger("seconds") || 60));
+      // 3. !giveaway
+      if (cmd === "giveaway") {
+        if (!isStaff) {
+          await message
+            .reply({ content: "❌🛡️ Sirf staff hi `!giveaway` start kar sakta hai." })
+            .catch(() => {});
+          return;
+        }
+
+        const { seconds, winnerCount, prize } = parseGiveawayArgs(restText);
+        if (!prize) {
+          await message.reply({
+            content: "❌🎁 Usage: `!giveaway <seconds> <winners> | <prize>` (e.g. `!giveaway 60 1 | 100 Robux`)",
+          });
+          return;
+        }
+
         const endsAt = Date.now() + seconds * 1000;
         const giveawayId = `GW-${Date.now().toString().slice(-6)}`;
 
@@ -259,10 +247,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
             .setStyle(ButtonStyle.Success)
         );
 
-        const msg = await interaction.reply({
+        const msg = await message.channel.send({
           embeds: [gwEmbed],
           components: [gwRow],
-          fetchReply: true,
         });
 
         setTimeout(async () => {
@@ -298,8 +285,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
           await msg.edit({ embeds: [endedEmbed], components: [disabledGwRow] }).catch(() => {});
 
           if (winners.length > 0) {
-            await interaction.channel
-              ?.send({
+            await message.channel
+              .send({
                 content: `🎊🏆 Congratulations ${winners.map((id) => `<@${id}>`).join(", ")}! 🎉✨ Aapne **${
                   gw.prize
                 }** giveaway jeet liya hai!`,
@@ -312,7 +299,39 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
     }
 
-    // 2. Giveaway Enter button
+    // 🛡️ Auto-Mod check for regular members
+    if (isStaff) return;
+
+    const contentLower = message.content.toLowerCase();
+    const matchedWord = CONFIG.bannedWords.find((word) => contentLower.includes(word));
+    const hasLink =
+      CONFIG.blockLinks &&
+      /(https?:\/\/|discord\.gg\/|discordapp\.com\/invite\/)/i.test(message.content);
+
+    if (matchedWord || hasLink) {
+      await message.delete().catch(() => {});
+      const warnMsg = await message.channel
+        .send({
+          content: `🛡️⚠️ <@${message.author.id}>, ${
+            matchedWord
+              ? "🚫 banned word use karna allow nahi hai!"
+              : "🔗 is channel mein links allow nahi hain!"
+          }`,
+        })
+        .catch(() => null);
+
+      if (warnMsg) {
+        setTimeout(() => warnMsg.delete().catch(() => {}), 5000);
+      }
+    }
+  } catch (err) {
+    console.error("❌ MessageCreate error:", err);
+  }
+});
+
+client.on(Events.InteractionCreate, async (interaction) => {
+  try {
+    // 1. Giveaway Enter button
     if (interaction.isButton() && interaction.customId.startsWith("gw_enter_")) {
       const giveawayId = interaction.customId.replace("gw_enter_", "");
       const gw = giveaways.get(giveawayId);
@@ -349,7 +368,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    // 3. Order button click -> Modal kholein
+    // 2. Order button click -> Modal kholein
     if (interaction.isButton() && interaction.customId === "nexora_open_order_modal") {
       const modal = new ModalBuilder()
         .setCustomId("nexora_order_modal")
@@ -386,7 +405,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    // 4. Modal submit -> Staff Approve / Reject embed bhejein
+    // 3. Modal submit -> Staff Approve / Reject embed bhejein
     if (interaction.isModalSubmit() && interaction.customId === "nexora_order_modal") {
       const orderId = `NX-${Date.now().toString().slice(-6)}`;
       const item = interaction.fields.getTextInputValue("order_item").trim();
@@ -450,7 +469,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    // 5. Approve ya Reject button click
+    // 4. Approve ya Reject button click
     if (
       interaction.isButton() &&
       (interaction.customId.startsWith("nexora_approve_") ||
